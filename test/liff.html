@@ -163,6 +163,7 @@
     border-radius:50%;
     border:2px solid rgba(212,168,67,0.4);
     display:block;
+    object-fit:cover;
   }
   .avatar-check{
     position:absolute;
@@ -329,6 +330,19 @@
     line-height:1.7;
     margin-bottom:6px;
   }
+  .report-preview{
+    margin-top:12px;
+    padding:10px 12px;
+    border-radius:var(--radius-xs);
+    border:1px solid rgba(212,168,67,0.18);
+    background:rgba(0,0,0,0.24);
+    text-align:left;
+    font-size:12px;
+    line-height:1.55;
+    color:var(--text);
+    white-space:pre-line;
+    word-break:break-all;
+  }
   .success-tip{
     display:inline-flex;
     align-items:center;
@@ -423,17 +437,25 @@
     <!-- ② 成功畫面 -->
     <div id="successScreen">
       <div class="success-ring">✓</div>
-      <div class="success-title">綁定回報完成</div>
+      <div class="success-title" id="successTitle">綁定回報完成</div>
       <p class="success-sub">
-        您的 LINE 帳號已傳送給管理員。<br>
+        您的 LINE 帳號資料已備妥。<br>
         請至聊天室按下「傳送」鍵完成最後一步。
       </p>
+      <div class="report-preview" id="reportPreview"></div>
       <div class="success-tip">
-        💬 沒有自動開啟？
+        💬 沒有自動開啟或想手動貼上？
       </div>
-      <button class="btn-ghost" style="margin-top:10px;" onclick="reopenChat()">
+      <button class="btn-ghost" style="margin-top:10px;" onclick="copyReportText()">
+        📋 複製回報內容
+      </button>
+      <button class="btn-ghost" style="margin-top:8px;" onclick="reopenChat()">
         📬 重新開啟聊天室
       </button>
+      <button class="btn-ghost" style="margin-top:8px;" onclick="editAgain()">
+        ✎ 返回修改資料
+      </button>
+      <div class="status" id="successStatus"></div>
     </div>
 
   </div><!-- /card-body -->
@@ -441,46 +463,66 @@
 
 <script>
 /* ============================================================
-   系統設定區
+   系統設定區（三合一業務設定）
    ============================================================ */
 const SYSTEM_OA_ID = "@768srubj";
+const DEFAULT_AVATAR = "https://static.line-scdn.net/liff/edge/2/img/default-avatar.png";
 
 const BIZ_CONFIG = {
   jxc: {
     liffId: "2008956794-cft16qHd",
-    label: "進銷存客戶", title: "請款單客戶綁定",
+    label: "慧達的好友",
+    title: "好友綁定",
     sub: "請確認資料後點擊【回報綁定】，日後通知將透過LINE發送給您。",
-    codeLabel: "客戶代號"
+    codeLabel: "代號",
+    reportHeader: "【好友綁定回報】",
+    categoryName: "慧達的好友 (JXC)",
+    successTitle: "好友綁定回報完成"
   },
   yxg: {
     liffId: "REPLACE_WITH_YXG_LIFF_ID",
-    label: "梅山玉虛宮信眾", title: "信眾會員綁定",
+    label: "梅山玉虛宮信眾",
+    title: "信眾會員綁定",
     sub: "請確認資料後點擊【回報綁定】，日後請柬將透過LINE通知您。",
-    codeLabel: "信眾代號"
+    codeLabel: "信眾代號",
+    reportHeader: "【玉虛宮信眾綁定回報】",
+    categoryName: "梅山玉虛宮信眾 (YXG)",
+    successTitle: "信眾綁定回報完成"
   },
   zfh: {
     liffId: "REPLACE_WITH_ZFH_LIFF_ID",
-    label: "照服工會會員", title: "繳費通知綁定",
+    label: "照服工會會員",
+    title: "繳費通知綁定",
     sub: "請確認資料後點擊【回報綁定】，日後通知將透過LINE發送給您。",
-    codeLabel: "會員代號"
+    codeLabel: "會員代號",
+    reportHeader: "【照服工會會員綁定回報】",
+    categoryName: "照服工會會員 (ZFH)",
+    successTitle: "會員綁定回報完成"
   }
 };
 
 /* ── DOM refs ── */
 const $ = id => document.getElementById(id);
-const bizBadge   = $("bizBadge"),   titleText  = $("titleText");
-const subText    = $("subText"),    codeLabel  = $("codeLabel");
-const codeInput  = $("codeInput"),  submitBtn  = $("submitBtn");
-const statusMsg  = $("statusMsg"),  profileBox = $("profileBox");
-const bizFooter  = $("bizFooter"),  retryBtn   = $("retryBtn");
-const formDivider= $("formDivider");
+const bizBadge      = $("bizBadge"),      titleText     = $("titleText");
+const subText       = $("subText"),       codeLabel     = $("codeLabel");
+const codeInput     = $("codeInput"),     submitBtn     = $("submitBtn");
+const statusMsg     = $("statusMsg"),     profileBox    = $("profileBox");
+const bizFooter     = $("bizFooter"),     retryBtn      = $("retryBtn");
+const formDivider   = $("formDivider"),   reportPreview = $("reportPreview");
+const successTitle  = $("successTitle"),  successStatus = $("successStatus");
 const dot1=$("dot1"), dot2=$("dot2"), dot3=$("dot3");
 const line1=$("line1"), line2=$("line2");
 
 let userProfile = null;
 let cfg         = null;
 let lastOaUrl   = "";
+let lastReport  = "";
 let submitted   = false;
+
+/* ── 頭像容錯 ── */
+$("profileAvatar").addEventListener("error", () => {
+  $("profileAvatar").src = DEFAULT_AVATAR;
+});
 
 /* ── 步驟指示 ── */
 function setStep(n){
@@ -506,7 +548,10 @@ function getParams(){
     );
     biz = s.get("biz"); code = s.get("code");
   }
-  return { biz, code };
+  return {
+    biz: (biz || "").trim().toLowerCase() || null,
+    code: code !== null ? code.trim() : null
+  };
 }
 
 let { biz, code: presetCode } = getParams();
@@ -515,7 +560,10 @@ if(biz){
 }else{
   try{
     const saved = JSON.parse(sessionStorage.getItem(PARAM_CACHE_KEY)||"null");
-    if(saved && saved.biz){ biz=saved.biz; presetCode=saved.code; }
+    if(saved && saved.biz){
+      biz = String(saved.biz).trim().toLowerCase();
+      presetCode = saved.code !== null && saved.code !== undefined ? String(saved.code).trim() : null;
+    }
   }catch(e){}
 }
 
@@ -523,6 +571,11 @@ if(biz){
 function showStatus(text, type){
   statusMsg.textContent = text;
   statusMsg.className = "status" + (type ? " "+type : "");
+}
+
+function showSuccessStatus(text, type){
+  successStatus.textContent = text;
+  successStatus.className = "status" + (type ? " "+type : "");
 }
 
 /* ── 按鈕載入態 ── */
@@ -538,24 +591,103 @@ function initUi(){
   if(!cfg){
     bizBadge.textContent  = "設定錯誤";
     titleText.textContent = "連結參數不正確";
-    subText.textContent   = "請確認連結是否包含正確的 biz 參數（例如 ?biz=jxc）。";
+    subText.textContent   = "請確認連結是否包含正確的 biz 參數（jxc / yxg / zfh）。";
     submitBtn.style.display = "none";
     return false;
   }
-  bizBadge.textContent  = cfg.label;
-  titleText.textContent = cfg.title;
-  subText.textContent   = cfg.sub;
-  codeLabel.textContent = cfg.codeLabel;
-  bizFooter.textContent = "業務識別：" + biz.toUpperCase();
-  if(presetCode){ codeInput.value = presetCode; codeInput.readOnly = true; }
+  bizBadge.textContent     = cfg.label;
+  titleText.textContent    = cfg.title;
+  subText.textContent      = cfg.sub;
+  codeLabel.textContent    = cfg.codeLabel;
+  successTitle.textContent = cfg.successTitle || "綁定回報完成";
+  bizFooter.textContent    = "業務識別：" + biz.toUpperCase() + "｜" + cfg.label;
+  if(presetCode){
+    codeInput.value = presetCode;
+    codeInput.readOnly = true;
+  }
   return true;
 }
 
+/* ── 依業務類別組回報文字 ── */
+function buildReportText(code, profile){
+  const header   = cfg.reportHeader || "【綁定回報】";
+  const category = cfg.categoryName || biz.toUpperCase();
+  const displayName = profile.displayName || "LINE 用戶";
+  const userId = profile.userId || "";
+
+  if(biz === "yxg"){
+    return (
+      `${header}\n` +
+      `業務類別：${category}\n` +
+      `${cfg.codeLabel}：${code}\n` +
+      `信眾稱呼：${displayName}\n` +
+      `LINE_ID：\n` +
+      `${userId}`
+    );
+  }
+  if(biz === "zfh"){
+    return (
+      `${header}\n` +
+      `業務類別：${category}\n` +
+      `${cfg.codeLabel}：${code}\n` +
+      `會員姓名：${displayName}\n` +
+      `LINE_ID：\n` +
+      `${userId}`
+    );
+  }
+  return (
+    `${header}\n` +
+    `業務類別：${category}\n` +
+    `${cfg.codeLabel}：${code}\n` +
+    `客戶名稱：${displayName}\n` +
+    `LINE_ID：\n` +
+    `${userId}`
+  );
+}
+
 /* ── 顯示成功畫面 ── */
-function showSuccess(){
+function showSuccess(reportText){
+  lastReport = reportText;
+  reportPreview.textContent = reportText;
+  showSuccessStatus("", "");
   $("mainScreen").style.display    = "none";
   $("successScreen").style.display = "block";
   setStep(3);
+}
+
+/* ── 返回修改 ── */
+function editAgain(){
+  submitted = false;
+  $("successScreen").style.display = "none";
+  $("mainScreen").style.display    = "block";
+  setStep(2);
+  setBtnLoading(false, "回報綁定");
+  showStatus("", "");
+}
+
+/* ── 複製回報文字 ── */
+async function copyReportText(){
+  if(!lastReport) return;
+  let ok = false;
+  try{
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(lastReport);
+      ok = true;
+    }
+  }catch(e){}
+  if(!ok){
+    try{
+      const ta = document.createElement("textarea");
+      ta.value = lastReport;
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+    }catch(e){}
+  }
+  showSuccessStatus(ok ? "已複製回報內容，可直接貼上。" : "複製失敗，請長按上方內容手動複製。", ok ? "ok" : "err");
 }
 
 /* ── 開啟 OA 聊天室 ── */
@@ -597,9 +729,7 @@ async function boot(){
     setStep(2);
     userProfile = await liff.getProfile();
 
-    $("profileAvatar").src =
-      userProfile.pictureUrl ||
-      "https://static.line-scdn.net/liff/edge/2/img/default-avatar.png";
+    $("profileAvatar").src = userProfile.pictureUrl || DEFAULT_AVATAR;
     $("profileName").textContent = userProfile.displayName || "LINE 用戶";
     profileBox.style.display  = "flex";
     formDivider.style.display = "block";
@@ -633,16 +763,10 @@ submitBtn.addEventListener("click", ()=>{
   if(submitted) return;
 
   const code = codeInput.value.trim();
-  if(!code){ showStatus("請輸入代號後再送出。","err"); return; }
+  if(!code){ showStatus("請輸入" + cfg.codeLabel + "後再送出。","err"); return; }
   if(!userProfile){ showStatus("尚未取得 LINE 個人資料，請重新整理。","err"); return; }
 
-  const reportText =
-    `【綁定回報】\n` +
-    `業務類別：${biz.toUpperCase()}\n` +
-    `${cfg.codeLabel}：${code}\n` +
-    `客戶名稱：${userProfile.displayName}\n` +
-    `LINE_ID：\n` +
-    `${userProfile.userId}`;
+  const reportText = buildReportText(code, userProfile);
 
   // ⚠️ SYSTEM_OA_ID 不可 encodeURIComponent（@ 會變成 %40 導致 400）
   lastOaUrl =
@@ -650,10 +774,9 @@ submitBtn.addEventListener("click", ()=>{
     SYSTEM_OA_ID + "/?" +
     encodeURIComponent(reportText);
 
-  openOa(lastOaUrl);
-
   submitted = true;
-  showSuccess();
+  openOa(lastOaUrl);
+  showSuccess(reportText);
 });
 
 boot();
