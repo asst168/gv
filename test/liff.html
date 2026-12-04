@@ -381,18 +381,24 @@ async function boot(){
 
   let settled = false;
   const tid = setTimeout(() => {
-    if(!settled) showStatus("網路回應較慢，請檢查網路連線。","err");
+    if(!settled) showStatus("網路回應較慢，仍在嘗試連線…","");
   }, 8000);
+  const withTimeout = (p, ms, name) => Promise.race([
+    p, new Promise((_, rej) => setTimeout(() => rej(new Error(name + " 逾時(" + ms/1000 + "秒)")), ms))
+  ]);
+  let stage = "init";
 
   try{
-    await liff.init({ liffId: cfg.liffId });
+    await withTimeout(liff.init({ liffId: cfg.liffId }), 15000, "liff.init");
+    stage = "login";
     if(!liff.isLoggedIn()){
       showStatus("正在導向 LINE 登入…","");
       liff.login({ redirectUri: location.href });
       return;
     }
     setStep(2);
-    userProfile = await liff.getProfile();
+    stage = "getProfile";
+    userProfile = await withTimeout(liff.getProfile(), 15000, "liff.getProfile");
     $("profileAvatar").src = userProfile.pictureUrl || DEFAULT_AVATAR;
     $("profileName").textContent = userProfile.displayName || "LINE 用戶";
     profileBox.style.display = "flex";
@@ -403,7 +409,9 @@ async function boot(){
   }catch(err){
     settled = true; clearTimeout(tid);
     const detail = err?.code || err?.message || String(err);
-    showStatus("初始化失敗：" + detail, "err");
+    let env = "";
+    try{ env = " [" + stage + "|" + (liff.isInClient()?"LINE內":"外部") + "|" + liff.getOS() + "|v" + liff.getVersion() + "]"; }catch(e){}
+    showStatus("初始化失敗：" + detail + env, "err");
     setBtnLoading(false, "無法使用");
     submitBtn.disabled = true;
     retryBtn.style.display = "block";
