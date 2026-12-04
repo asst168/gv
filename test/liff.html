@@ -411,7 +411,7 @@ async function boot(){
     const detail = err?.code || err?.message || String(err);
     let env = "";
     try{ env = " [" + stage + "|" + (liff.isInClient()?"LINE內":"外部") + "|" + liff.getOS() + "|v" + liff.getVersion() + "]"; }catch(e){}
-    showStatus("初始化失敗：" + detail + env, "err");
+    showStatus("初始化失敗：" + detail + env + "\n網址：" + location.origin + location.pathname, "err");
     setBtnLoading(false, "無法使用");
     submitBtn.disabled = true;
     retryBtn.style.display = "block";
