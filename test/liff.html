@@ -374,7 +374,11 @@ function openOa(url){
 
 function reopenChat(){ if(lastOaUrl) openOa(lastOaUrl); }
 
+const VER = "v3";
 async function boot(){
+  // 先啟動 LIFF init（與最小測試頁相同的時機），再做任何畫面操作
+  const c0 = BIZ_CONFIG[biz];
+  const initP = c0 ? new Promise((ok, ng) => liff.init({ liffId: c0.liffId }, ok, ng)) : null;
   if(!initUi()) return;
   setStep(1);
   retryBtn.style.display = "none";
@@ -383,7 +387,7 @@ async function boot(){
 
   let settled = false;
   const tid = setTimeout(() => {
-    if(!settled) showStatus("網路回應較慢，仍在嘗試連線…","");
+    if(!settled) showStatus(VER + " 網路回應較慢，仍在嘗試連線…","");
   }, 8000);
   const withTimeout = (p, ms, name) => Promise.race([
     p, new Promise((_, rej) => setTimeout(() => rej(new Error(name + " 逾時(" + ms/1000 + "秒)")), ms))
@@ -391,7 +395,7 @@ async function boot(){
   let stage = "init";
 
   try{
-    await withTimeout(new Promise((ok, ng) => liff.init({ liffId: cfg.liffId }, ok, ng)), 15000, "liff.init");
+    await withTimeout(initP, 15000, "liff.init");
     stage = "login";
     if(!liff.isLoggedIn()){
       showStatus("正在導向 LINE 登入…","");
@@ -414,7 +418,7 @@ async function boot(){
     const detail = err?.code || err?.message || String(err);
     let env = "";
     try{ env = " [" + stage + "|" + (liff.isInClient()?"LINE內":"外部") + "|" + liff.getOS() + "|v" + liff.getVersion() + "]"; }catch(e){}
-    showStatus("初始化失敗：" + detail + env + "\n網址：" + location.origin + location.pathname, "err");
+    showStatus(VER + " 初始化失敗：" + detail + env + "\n網址：" + location.origin + location.pathname, "err");
     setBtnLoading(false, "無法使用");
     submitBtn.disabled = true;
     retryBtn.style.display = "block";
