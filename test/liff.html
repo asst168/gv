@@ -259,10 +259,10 @@ function setStep(n){
 const PARAM_CACHE_KEY = "liffRegisterParams";
 function getParams(){
   const qs = new URLSearchParams(location.search);
-  let biz = qs.get("biz"), code = qs.get("code");
+  let biz = qs.get("biz"), code = qs.get("cid") ?? qs.get("code");
   if(!biz && qs.has("liff.state")){
     const s = new URLSearchParams((qs.get("liff.state")||"").replace(/^\?/,""));
-    biz = s.get("biz"); code = s.get("code");
+    biz = s.get("biz"); code = s.get("cid") ?? s.get("code");
   }
   return {
     biz: (biz || "").trim().toLowerCase() || null,
