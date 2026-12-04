@@ -155,7 +155,7 @@
 
       <div class="profile" id="profileBox" style="display:none;">
         <div class="avatar-wrap">
-          <img id="profileAvatar" src="" alt="頭像">
+          <img id="profileAvatar" alt="頭像">
           <div class="avatar-check">✓</div>
         </div>
         <div class="profile-info">
@@ -374,7 +374,7 @@ function openOa(url){
 
 function reopenChat(){ if(lastOaUrl) openOa(lastOaUrl); }
 
-const VER = "v3";
+const VER = "v4";
 async function boot(){
   // 先啟動 LIFF init（與最小測試頁相同的時機），再做任何畫面操作
   const c0 = BIZ_CONFIG[biz];
