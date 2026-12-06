@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HUD 環境感知智慧儀表板</title>
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23000'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%23ffb84d' stroke-width='4'/%3E%3Cpath d='M32 18v15l10 6' fill='none' stroke='%23ffb84d' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #000;
+    --fg: #ffb84d;
+    --dim: #9c7634;
+    --btn-bg: #1a1408;
+    --glow: rgba(255, 184, 77, 0.15);
+    --border: rgba(255, 184, 77, 0.35);
+    --lv: 1;
+    box-sizing: border-box;
+  }
+  *, *::before, *::after { box-sizing: inherit; }
+  html, body {
+    margin: 0; height: 100%; height: 100dvh;
+    background: var(--bg); color: var(--fg);
+    font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+    overflow: hidden; overscroll-behavior: none; touch-action: manipulation;
+    user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    transition: color 0.3s ease;
+  }
+
+  /* 主舞台與環境光暈 */
+  #stage {
+    position: relative; height: 100%; display: flex; align-items: center; justify-content: center;
+    padding: 12px 12px 54px; touch-action: pan-y;
+  }
+  #stage::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(circle at 50% 45%, var(--glow) 0%, transparent 62%);
+    opacity: calc(var(--lv) * 0.95);
+  }
+  #atmo { position: absolute; inset: 0; pointer-events: none; overflow: hidden; opacity: calc(var(--lv) * 0.65); }
+  .atmo-star { position: absolute; width: 3px; height: 3px; border-radius: 50%; background: var(--fg); opacity: 0.25; }
+  .atmo-drop { position: absolute; top: -12%; width: 1px; height: 22px; background: linear-gradient(to bottom, transparent, var(--fg)); opacity: 0.16; transform: rotate(12deg); }
+
+  #hud {
+    position: relative; z-index: 1; text-align: center; line-height: 1.15; max-width: 96vw;
+    transform: translate(var(--ox, 0px), var(--oy, 0px)) scale(var(--sx, 1), var(--sy, 1));
+    opacity: var(--lv); transition: opacity 0.25s ease, transform 0.8s ease;
+  }
+
+  /* 時間與秒數條 */
+  #time {
+    font-size: min(21vw, 30vh); font-weight: 700; font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em; text-shadow: 0 0 28px var(--glow);
+    display: inline-flex; align-items: baseline; justify-content: center;
+  }
+  #colon { margin: 0 0.03em; transition: opacity 0.2s ease; }
+  #colon.dim { opacity: 0.32; }
+  #sec { font-size: 0.46em; color: var(--dim); margin-left: 0.14em; min-width: 2ch; text-align: left; }
+  #secTrack { width: min(56vw, 340px); height: 3px; margin: 0.22em auto 0; background: rgba(255,255,255,0.08); border-radius: 999px; overflow: hidden; }
+  #secFill {
+    height: 100%; width: 100%; opacity: 0.85; transform-origin: left center;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--fg) 38%, transparent), var(--fg));
+    transform: scaleX(var(--sec-p, 0)); transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #secFill.reset { transition: none; }
+
+  #date { font-size: min(5.4vw, 8vh); margin-top: 0.38em; letter-spacing: 0.03em; }
+  #wxRow { display: inline-flex; align-items: center; justify-content: center; gap: 0.32em; font-size: min(5.8vw, 8.5vh); margin-top: 0.45em; }
+  #wxIcon { display: inline-flex; width: 1.25em; height: 1.25em; flex-shrink: 0; }
+  .wx-svg { width: 100%; height: 100%; overflow: visible; }
+
+  .pill-btn {
+    font: inherit; color: var(--fg); background: transparent; border: 1px solid transparent;
+    border-radius: 999px; cursor: pointer; transition: border-color 0.2s, color 0.2s, opacity 0.2s, background-color 0.2s;
+  }
+  .pill-btn:hover { border-color: var(--border); background: rgba(255,255,255,0.03); }
+  #wx2Btn { display: inline-block; font-size: min(3.9vw, 5.8vh); color: var(--dim); margin-top: 0.24em; padding: 0.24em 0.72em; min-height: 36px; }
+  #wx2Btn:hover { color: var(--fg); }
+  #wx2Btn.swap, #hit.swap { opacity: 0; }
+  #hi { display: inline-flex; align-items: center; gap: 0.32em; font-size: min(4.6vw, 7vh); margin-top: 0.52em; padding: 0.28em 0.68em; min-height: 40px; }
+  #pig { display: inline-block; transform-origin: center bottom; transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1); }
+  #pig.pop { transform: scale(1.26) rotate(-10deg); }
+  #hit { transition: opacity 0.2s ease; }
+
+  /* Toast 提示 */
+  #toast {
+    position: fixed; top: calc(14px + env(safe-area-inset-top, 0px)); left: 50%; z-index: 20;
+    transform: translate(-50%, -12px); padding: 8px 16px; border-radius: 999px;
+    border: 1px solid var(--border); background: rgba(12, 9, 5, 0.92); color: var(--fg);
+    font-size: 0.85rem; pointer-events: none; opacity: 0; transition: opacity 0.2s, transform 0.2s;
+    white-space: nowrap; max-width: 90vw; overflow: hidden; text-overflow: ellipsis; backdrop-filter: blur(8px);
+  }
+  #toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+  /* 動畫設定 */
+  @media (prefers-reduced-motion: no-preference) {
+    #pig { animation: bob 3.2s ease-in-out infinite; }
+    #mm.tick { animation: minPop 0.4s ease-out; }
+    .atmo-star { animation: starFloat 4.2s ease-in-out infinite; }
+    .atmo-drop { animation: atmoRain 1.6s linear infinite; }
+    .wx-sun-rays { transform-box: fill-box; transform-origin: center; animation: spin 18s linear infinite; }
+    .wx-cloud { animation: drift 4.5s ease-in-out infinite; }
+    .wx-drop { animation: rainFall 1.15s linear infinite; }
+    .wx-drop-2 { animation-delay: 0.38s; }
+    .wx-drop-3 { animation-delay: 0.72s; }
+    .wx-bolt { animation: boltFlash 3.2s ease-in-out infinite; }
+    .wx-star { animation: twinkle 2.4s ease-in-out infinite; }
+    .wx-fog { animation: drift 3.8s ease-in-out infinite; }
+  }
+  @keyframes bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -0.15em; } }
+  @keyframes minPop { 0% { opacity: 0.5; transform: translateY(-3px); } 100% { opacity: 1; transform: translateY(0); } }
+  @keyframes starFloat { 0%, 100% { opacity: 0.15; transform: scale(0.8); } 50% { opacity: 0.5; transform: scale(1.25); } }
+  @keyframes atmoRain { 0% { transform: translateY(0) rotate(12deg); opacity: 0; } 20% { opacity: 0.22; } 100% { transform: translateY(115vh) rotate(12deg); opacity: 0; } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes drift { 0%, 100% { transform: translateX(-1.5px); } 50% { transform: translateX(1.5px); } }
+  @keyframes rainFall { 0% { transform: translateY(-2px); opacity: 0; } 30% { opacity: 1; } 100% { transform: translateY(5px); opacity: 0; } }
+  @keyframes boltFlash { 0%, 72%, 100% { opacity: 0.25; } 76%, 82% { opacity: 1; } }
+  @keyframes twinkle { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+
+  /* 底部控制列 */
+  #bar {
+    position: fixed; left: 0; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 7px;
+    max-width: calc(100% - 168px - env(safe-area-inset-right, 0px));
+    overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
+    mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
+  }
+  #bar::-webkit-scrollbar { display: none; }
+  #bar.min { mask-image: none; -webkit-mask-image: none; }
+  #bar.min .ctrl-extra { display: none; }
+  #bar.min #locBtn {
+    background: rgba(255,255,255,0.03); border-color: color-mix(in srgb, var(--dim) 32%, transparent);
+    opacity: calc(var(--lv) * 0.8);
+  }
+  .ctrl-btn {
+    flex: 0 0 auto; white-space: nowrap; font: inherit; font-size: 0.82rem;
+    padding: 7px 12px; min-height: 38px; color: var(--fg); background: var(--btn-bg);
+    opacity: 0.86; border: 1px solid var(--dim); border-radius: 10px; cursor: pointer;
+    transition: opacity 0.15s, background-color 0.15s, color 0.15s, transform 0.1s;
+  }
+  .ctrl-btn:hover { opacity: 1; }
+  .ctrl-btn:active { transform: scale(0.96); }
+  .ctrl-btn[aria-pressed="true"], #dashBtn[aria-expanded="true"] {
+    background: var(--fg); color: #000; border-color: var(--fg); opacity: 0.96;
+  }
+  #locBtn { display: inline-flex; align-items: center; gap: 5px; }
+  #ai { border-color: #4caf30; color: #9be07a; }
+
+  /* 智慧資訊抽屜 */
+  #smartPanel {
+    position: fixed; right: 12px; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); z-index: 8;
+    width: min(92vw, 560px); max-height: min(74dvh, 640px); overflow: auto; overscroll-behavior: contain;
+    padding: 10px 14px 14px; border: 1px solid var(--border); border-radius: 18px;
+    background: rgba(10, 8, 4, 0.95); color: var(--fg); backdrop-filter: blur(14px);
+    box-shadow: 0 18px 55px rgba(0,0,0,.78), 0 0 28px var(--glow);
+    transform: translateY(18px) scale(.98); opacity: 0; pointer-events: none; visibility: hidden;
+    transition: opacity .22s ease, transform .22s ease, visibility .22s;
+  }
+  #smartPanel.on { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; visibility: visible; }
+  #smartPanel.dragging { transition: none; }
+  .sheet-handle { width: 40px; height: 4px; margin: 0 auto 10px; border-radius: 999px; background: var(--border); }
+  .dash-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .dash-title { font-size: 1.05rem; font-weight: 700; }
+  .dash-sub { color: var(--dim); font-size: .78rem; }
+  .dash-status { padding: 10px 12px; border: 1px solid var(--border); border-radius: 13px; background: rgba(255,255,255,.025); margin-bottom: 10px; }
+  .dash-status-main { display: flex; align-items: center; gap: 8px; font-size: 1rem; font-weight: 700; }
+  .dash-dot { width: 10px; height: 10px; border-radius: 50%; background: #66ff88; box-shadow: 0 0 10px currentColor; }
+  .dash-status[data-level="warn"] .dash-dot { background: #ffd45a; color: #ffd45a; }
+  .dash-status[data-level="alert"] .dash-dot { background: #ff756b; color: #ff756b; }
+  .dash-reason { margin-top: 5px; color: var(--dim); font-size: .82rem; line-height: 1.45; }
+  .dash-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .dash-card { min-height: 70px; padding: 9px 10px; border: 1px solid color-mix(in srgb, var(--dim) 45%, transparent); border-radius: 12px; background: rgba(255,255,255,.018); }
+  .dash-label { color: var(--dim); font-size: .73rem; }
+  .dash-value { margin-top: 4px; font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .dash-note { margin-top: 2px; color: var(--dim); font-size: .7rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dash-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .dash-action { font: inherit; font-size: .8rem; min-height: 36px; padding: 6px 11px; color: var(--fg); background: var(--btn-bg); border: 1px solid var(--dim); border-radius: 10px; cursor: pointer; }
+  .dash-action:hover { border-color: var(--fg); }
+  .rain-strip { display: flex; gap: 6px; margin-top: 10px; }
+  .rain-slot { flex: 1; padding: 7px 5px; border: 1px solid color-mix(in srgb, var(--dim) 40%, transparent); border-radius: 9px; text-align: center; background: rgba(255,255,255,.015); }
+  .rain-slot b { display: block; font-size: .8rem; }
+  .rain-slot span { display: block; margin-top: 2px; color: var(--dim); font-size: .72rem; }
+  .dash-foot { display: flex; justify-content: space-between; margin-top: 10px; color: var(--dim); font-size: .72rem; }
+
+  /* 位置 Modal Dialog */
+  dialog#locDlg {
+    width: min(92vw, 420px); max-height: 86dvh; padding: 0; border: 1px solid var(--border);
+    border-radius: 16px; background: #100d07; color: var(--fg); box-shadow: 0 20px 50px rgba(0,0,0,0.85);
+  }
+  dialog#locDlg::backdrop { background: rgba(0,0,0,0.72); backdrop-filter: blur(4px); }
+  .dlg-wrap { display: flex; flex-direction: column; max-height: 86dvh; padding: 16px; gap: 12px; overflow-y: auto; }
+  .dlg-head { display: flex; align-items: center; justify-content: space-between; }
+  .dlg-head h1 { margin: 0; font-size: 1.08rem; }
+  .dlg-close { font: inherit; width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--border); background: var(--btn-bg); color: var(--fg); cursor: pointer; }
+  .loc-current { padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); font-size: 0.88rem; }
+  .loc-meta { color: var(--dim); font-size: 0.78rem; margin-top: 2px; }
+  .gps-btn { width: 100%; font: inherit; font-size: 0.94rem; font-weight: 600; min-height: 44px; border-radius: 10px; border: 1px solid var(--fg); background: var(--btn-bg); color: var(--fg); cursor: pointer; }
+  .search-row { display: flex; gap: 8px; }
+  .search-row input { flex: 1; min-width: 0; font: inherit; font-size: 16px; min-height: 44px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--border); background: #050402; color: #fff; }
+  .search-row button { font: inherit; font-size: 0.92rem; min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--fg); background: var(--fg); color: #000; font-weight: 600; cursor: pointer; }
+  .dlg-status { font-size: 0.82rem; color: var(--dim); min-height: 1.2em; }
+  .loc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .loc-item-btn { width: 100%; text-align: left; font: inherit; min-height: 42px; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.03); color: var(--fg); cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+  .loc-item-btn:hover { border-color: var(--fg); }
+  .presets { display: flex; flex-wrap: wrap; gap: 7px; }
+  .preset-btn { font: inherit; font-size: 0.84rem; min-height: 36px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--btn-bg); color: var(--fg); cursor: pointer; }
+  .preset-btn:hover { border-color: var(--fg); }
+
+  /* AI 全螢幕與右下 FAB */
+  #chat { position: fixed; inset: 0; z-index: 15; display: none; flex-direction: column; background: #000; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
+  #chat.on { display: flex; }
+  #chatx { align-self: flex-end; margin: 8px 10px; }
+  #chatf { flex: 1; width: 100%; border: 0; background: #fff; }
+
+  .fab-btn {
+    position: fixed; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 9;
+    width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    text-decoration: none; cursor: pointer; transition: opacity 0.2s, transform 0.15s;
+  }
+  .fab-btn:hover { opacity: 1 !important; }
+  .fab-btn:active { transform: scale(0.92); }
+  #fab { right: calc(12px + env(safe-area-inset-right, 0px)); border: 1px solid var(--fg); background: var(--btn-bg); color: var(--fg); font-size: 20px; opacity: calc(var(--lv) * 0.75); }
+  #claudeFab { right: calc(64px + env(safe-area-inset-right, 0px)); background: #d97757; color: #fff; font-size: 24px; opacity: calc(var(--lv) * 0.85); }
+  #geminiFab { right: calc(116px + env(safe-area-inset-right, 0px)); background: linear-gradient(135deg, #4285f4, #8b6cf6); color: #fff; opacity: calc(var(--lv) * 0.85); }
+
+  @media (max-width: 620px) {
+    #smartPanel { right: 8px; left: 8px; width: auto; max-height: 70dvh; }
+    .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #time { font-size: clamp(2.9rem, 20vw, 5.8rem); }
+    #date { font-size: clamp(1rem, 4.9vw, 1.65rem); }
+    #wxRow { font-size: clamp(1.1rem, 5.2vw, 1.8rem); }
+    #wx2Btn { font-size: clamp(0.82rem, 3.6vw, 1.15rem); max-width: 92vw; }
+    #hi { font-size: clamp(0.95rem, 4.3vw, 1.45rem); max-width: 92vw; }
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    #stage { padding: 8px 16px 46px; }
+    #time { font-size: min(17vw, 25vh); }
+    #date { font-size: min(4.2vw, 6.5vh); margin-top: 0.24em; }
+    #wxRow { font-size: min(4.5vw, 7vh); margin-top: 0.25em; }
+    #wx2Btn { font-size: min(3.2vw, 5vh); margin-top: 0.12em; min-height: 30px; }
+    #hi { font-size: min(3.8vw, 5.8vh); margin-top: 0.26em; min-height: 32px; }
+  }
+</style>
+</head>
+<body>
+  <main id="stage">
+    <div id="atmo" aria-hidden="true"></div>
+    <div id="hud">
+      <div id="time"><span id="hh">00</span><span id="colon">:</span><span id="mm">00</span><span id="sec">00</span></div>
+      <div id="secTrack" aria-hidden="true"><div id="secFill"></div></div>
+      <div id="date"></div>
+      <div id="wxRow"><span id="wxIcon" aria-hidden="true"></span><span id="wx">氣象載入中…</span></div>
+      <div><button type="button" class="pill-btn" id="wx2Btn"></button></div>
+      <button type="button" class="pill-btn" id="hi"><span id="pig" aria-hidden="true">🐷</span><span id="hit"></span></button>
+    </div>
+  </main>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <a id="geminiFab" class="fab-btn" href="https://gemini.google.com/" target="_blank" rel="noopener noreferrer" title="開啟 Gemini">
+    <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.4 5.2 4.8 9.6 10 10-5.2.4-9.6 4.8-10 10-.4-5.2-4.8-9.6-10-10 5.2-.4 9.6-4.8 10-10Z"/></svg>
+  </a>
+  <a id="claudeFab" class="fab-btn" href="https://claude.ai/chat/" target="_blank" rel="noopener noreferrer" title="開啟 Claude">✻</a>
+  <button type="button" id="fab" class="fab-btn" aria-label="顯示或隱藏控制列">☰</button>
+
+  <nav id="bar" aria-label="HUD 控制列">
+    <button type="button" class="ctrl-btn" id="locBtn">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10Z"/><circle cx="12" cy="11" r="2.2" fill="currentColor" stroke="none"/></svg>
+      <span id="locName">定位中…</span>
+    </button>
+    <button type="button" class="ctrl-btn ctrl-extra" id="dashBtn" aria-expanded="false">📊 儀表板</button>
+    <button type="button" class="ctrl-btn ctrl-extra" id="lv">亮度100%</button>
+    <button type="button" class="ctrl-btn ctrl-extra" id="themeBtn">琥珀</button>
+    <button type="button" class="ctrl-btn ctrl-extra" id="full">全螢幕</button>
+    <button type="button" class="ctrl-btn ctrl-extra" id="flipV" aria-pressed="false">上下翻轉</button>
+    <button type="button" class="ctrl-btn ctrl-extra" id="flipH" aria-pressed="false">左右鏡像</button>
+  </nav>
+
+  <section id="smartPanel" aria-hidden="true">
+    <div class="sheet-handle"></div>
+    <div class="dash-head">
+      <div><div class="dash-title">🧠 環境感知中心</div><div class="dash-sub" id="dashPlace">—</div></div>
+      <button type="button" class="dash-action" id="dashClose">收起</button>
+    </div>
+    <div class="dash-status" id="dashStatus" data-level="ok">
+      <div class="dash-status-main"><span class="dash-dot"></span><span id="dashStatusText">環境狀態分析中…</span></div>
+      <div class="dash-reason" id="dashReason">正在整合氣象、空氣品質與裝置狀態。</div>
+    </div>
+    <div class="dash-grid">
+      <div class="dash-card"><div class="dash-label">🌡️ 體感</div><div class="dash-value" id="dFeel">—</div><div class="dash-note" id="dTemp">實際 —</div></div>
+      <div class="dash-card"><div class="dash-label">💧 濕度</div><div class="dash-value" id="dHum">—</div><div class="dash-note">舒適度參考</div></div>
+      <div class="dash-card"><div class="dash-label">☔ 降雨</div><div class="dash-value" id="dRain">—</div><div class="dash-note" id="dNextRain">未來 3 小時</div></div>
+      <div class="dash-card"><div class="dash-label">💨 風速</div><div class="dash-value" id="dWind">—</div><div class="dash-note">10 m</div></div>
+      <div class="dash-card"><div class="dash-label">🌅 日出</div><div class="dash-value" id="dSunrise">—</div><div class="dash-note">今日</div></div>
+      <div class="dash-card"><div class="dash-label">🌇 日落</div><div class="dash-value" id="dSunset">—</div><div class="dash-note">今日</div></div>
+      <div class="dash-card"><div class="dash-label">🌬️ AQI</div><div class="dash-value" id="dAqi">—</div><div class="dash-note" id="dPm25">PM2.5 —</div></div>
+      <div class="dash-card"><div class="dash-label">☀️ UV</div><div class="dash-value" id="dUv">—</div><div class="dash-note" id="dUvNote">紫外線指數</div></div>
+      <div class="dash-card"><div class="dash-label">📶 網路</div><div class="dash-value" id="dNet">—</div><div class="dash-note" id="dNetNote">—</div></div>
+      <div class="dash-card"><div class="dash-label">🔋 電量</div><div class="dash-value" id="dBat">—</div><div class="dash-note" id="dBatNote">—</div></div>
+      <div class="dash-card"><div class="dash-label">🌓 時段</div><div class="dash-value" id="dDay">—</div><div class="dash-note" id="dDayNote">日夜感知</div></div>
+      <div class="dash-card"><div class="dash-label">🔆 常亮</div><div class="dash-value" id="dWake">自動</div><div class="dash-note" id="dFreshNote">等待啟動</div></div>
+    </div>
+    <div class="rain-strip" id="rainStrip"></div>
+    <div class="dash-actions">
+      <button type="button" class="dash-action" id="dashRefresh">↻ 更新資料</button>
+      <button type="button" class="dash-action" id="dashSpeak">🔊 語音播報</button>
+      <button type="button" class="dash-action" id="dashWake">🔆 保持常亮</button>
+      <button type="button" class="dash-action" id="dashToggleAuto">⟳ 自動：開</button>
+    </div>
+    <div class="dash-foot"><span id="dashAdvice">🐷 正在觀察環境…</span><span id="dashUpdated">—</span></div>
+  </section>
+
+  <dialog id="locDlg">
+    <div class="dlg-wrap">
+      <div class="dlg-head"><h1>顯示位置設定</h1><button type="button" class="dlg-close" id="locClose">✕</button></div>
+      <div class="loc-current">
+        <div>目前顯示：<strong id="locDlgName">—</strong></div>
+        <div class="loc-meta" id="locDlgMeta">座標載入中…</div>
+      </div>
+      <button type="button" class="gps-btn" id="gpsBtn">📡 重新取得目前 GPS 位置</button>
+      <form id="locSearchForm" class="search-row">
+        <input id="locInput" type="search" placeholder="搜尋城市（如：台北、斗六）或 緯度,經度" autocomplete="off">
+        <button type="submit">搜尋</button>
+      </form>
+      <div class="dlg-status" id="locStatus"></div>
+      <ul class="loc-list" id="locResults"></ul>
+      <div class="loc-meta">快速切換常用城市</div>
+      <div class="presets" id="presetBox"></div>
+    </div>
+  </dialog>
+
+  <div id="chat"><button type="button" class="ctrl-btn" id="chatx">關閉 ✕</button></div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const r = Math.round;
+  const DEFAULT_LOC = { lat: 23.7092, lon: 120.5430, name: "斗六市", mode: "default", tz: "Asia/Taipei" };
+  const WX_REFRESH_MS = 15 * 60000;
+  const LEVELS = [1, 0.6, 0.3];
+  const THEMES = [
+    { label: "琥珀", fg: "#ffb84d", dim: "#9c7634", btnBg: "#1a1408", glow: "rgba(255, 184, 77, 0.15)" },
+    { label: "青藍", fg: "#5ce1ff", dim: "#2e8499", btnBg: "#071a20", glow: "rgba(92, 225, 255, 0.15)" },
+    { label: "翡翠", fg: "#6bff95", dim: "#338c4d", btnBg: "#081c0e", glow: "rgba(107, 255, 149, 0.14)" },
+    { label: "夜紅", fg: "#ff6b63", dim: "#993c37", btnBg: "#1f0a09", glow: "rgba(255, 107, 99, 0.14)" }
+  ];
+  const PRESETS = [
+    { name: "台北市", lat: 25.0330, lon: 121.5654, tz: "Asia/Taipei" },
+    { name: "新北市", lat: 25.0120, lon: 121.4657, tz: "Asia/Taipei" },
+    { name: "桃園市", lat: 24.9936, lon: 121.3010, tz: "Asia/Taipei" },
+    { name: "新竹市", lat: 24.8138, lon: 120.9675, tz: "Asia/Taipei" },
+    { name: "台中市", lat: 24.1477, lon: 120.6736, tz: "Asia/Taipei" },
+    { name: "斗六市", lat: 23.7092, lon: 120.5430, tz: "Asia/Taipei" },
+    { name: "嘉義市", lat: 23.4801, lon: 120.4491, tz: "Asia/Taipei" },
+    { name: "台南市", lat: 22.9997, lon: 120.2270, tz: "Asia/Taipei" },
+    { name: "高雄市", lat: 22.6273, lon: 120.3014, tz: "Asia/Taipei" },
+    { name: "花蓮市", lat: 23.9911, lon: 121.6112, tz: "Asia/Taipei" },
+    { name: "台東市", lat: 22.7583, lon: 121.1444, tz: "Asia/Taipei" },
+    { name: "東京",   lat: 35.6762, lon: 139.6503, tz: "Asia/Tokyo" }
+  ];
+  const WMO = {
+    0:"晴",1:"大致晴朗",2:"多雲時晴",3:"陰",45:"霧",48:"霧凇",51:"毛毛雨",53:"毛毛雨",55:"濃毛毛雨",
+    61:"小雨",63:"中雨",65:"大雨",71:"小雪",73:"中雪",75:"大雪",80:"陣雨",81:"陣雨",82:"豪大陣雨",95:"雷雨",96:"雷雨冰雹",99:"雷雨冰雹"
+  };
+
+  let state = { v: false, h: false, l: 0, t: 0, auto: true };
+  let activeLoc = { ...DEFAULT_LOC };
+  const root = document.documentElement;
+  const store = {
+    get: (k, def) => { try { return JSON.parse(localStorage.getItem(k)) ?? def; } catch { return def; } },
+    set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+  };
+
+  const haptic = (ms = 10) => { try { navigator.vibrate?.(ms); } catch {} };
+  let toastTimer;
+  const showToast = msg => {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.add("on");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("on"), 1800);
+  };
+
+  const applyState = () => {
+    const th = THEMES[state.t];
+    root.style.setProperty("--sx", state.h ? -1 : 1);
+    root.style.setProperty("--sy", state.v ? -1 : 1);
+    root.style.setProperty("--lv", LEVELS[state.l]);
+    root.style.setProperty("--fg", th.fg);
+    root.style.setProperty("--dim", th.dim);
+    root.style.setProperty("--btn-bg", th.btnBg);
+    root.style.setProperty("--glow", th.glow);
+    root.style.setProperty("--border", `color-mix(in srgb, ${th.fg} 35%, transparent)`);
+    $("flipV").setAttribute("aria-pressed", state.v);
+    $("flipH").setAttribute("aria-pressed", state.h);
+    $("lv").textContent = `亮度${r(LEVELS[state.l] * 100)}%`;
+    $("themeBtn").textContent = th.label;
+    $("dashToggleAuto").textContent = `⟳ 自動：${state.auto ? "開" : "關"}`;
+  };
+  const saveState = () => { applyState(); store.set("hud-state-v4", state); };
+
+  // 控制列自動收合
+  let barTimer;
+  const showBar = () => {
+    $("bar").classList.remove("min");
+    clearTimeout(barTimer);
+    barTimer = setTimeout(() => $("bar").classList.add("min"), 6000);
+  };
+  const toggleBar = () => $("bar").classList.contains("min") ? showBar() : $("bar").classList.add("min");
+
+  // 手勢與點擊
+  let tx = 0, ty = 0, tt = 0, swipeLock = false;
+  $("stage").addEventListener("touchstart", e => {
+    if (e.touches.length === 1 && !e.target.closest("button, a")) {
+      tx = e.touches[0].clientX; ty = e.touches[0].clientY; tt = Date.now();
+    } else tt = 0;
+  }, { passive: true });
+  $("stage").addEventListener("touchend", e => {
+    if (!tt || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty;
+    if (Date.now() - tt > 600) return;
+    if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      swipeLock = true; setTimeout(() => swipeLock = false, 300);
+      state.t = (state.t + (dx < 0 ? 1 : -1) + THEMES.length) % THEMES.length;
+      saveState(); haptic(12); showToast(`主題：${THEMES[state.t].label}`);
+    } else if (Math.abs(dy) > 56 && Math.abs(dy) > Math.abs(dx) * 1.3) {
+      swipeLock = true; setTimeout(() => swipeLock = false, 300); haptic(12);
+      if (dy < 0) toggleDashboard(true);
+      else if ($("smartPanel").classList.contains("on")) toggleDashboard(false);
+      else { state.l = (state.l + 1) % LEVELS.length; saveState(); showToast(`亮度：${r(LEVELS[state.l] * 100)}%`); }
+    }
+  }, { passive: true });
+
+  $("stage").addEventListener("click", () => {
+    if (swipeLock) return;
+    if ($("smartPanel").classList.contains("on")) return toggleDashboard(false);
+    toggleBar();
+  });
+  $("stage").addEventListener("dblclick", e => {
+    if (!e.target.closest("button, a")) $("full").click();
+  });
+  $("fab").addEventListener("click", e => { e.stopPropagation(); haptic(); toggleBar(); });
+  $("bar").addEventListener("click", e => { if (!e.target.closest("#locBtn")) showBar(); });
+
+  $("flipV").onclick = () => { state.v = !state.v; saveState(); haptic(); showToast(state.v ? "已上下翻轉" : "已恢復正向"); };
+  $("flipH").onclick = () => { state.h = !state.h; saveState(); haptic(); showToast(state.h ? "已左右鏡像" : "已恢復正常方向"); };
+  $("lv").onclick = () => { state.l = (state.l + 1) % LEVELS.length; saveState(); haptic(); showToast(`亮度：${r(LEVELS[state.l] * 100)}%`); };
+  $("themeBtn").onclick = () => { state.t = (state.t + 1) % THEMES.length; saveState(); haptic(); showToast(`主題：${THEMES[state.t].label}`); };
+
+  // 時鐘與防烙印位移
+  let curTz = "Asia/Taipei", fmt, lastHm = "", lastDate = "", curHour = 12, minShift = 0, lastSec = -1;
+  const buildFmt = tz => {
+    try {
+      return new Intl.DateTimeFormat("zh-TW", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    } catch { curTz = "Asia/Taipei"; return buildFmt(curTz); }
+  };
+  fmt = buildFmt(curTz);
+  const setClockTz = tz => { if (tz && tz !== curTz) { curTz = tz; fmt = buildFmt(tz); lastHm = lastDate = ""; tick(true); } };
+
+  let lastWx = {}, wxData = null, airData = null, wxStale = 0, wxDetailMode = 0, lastOk = 0, pigTipIdx = 0;
+  const PIG_CHATS = ["保持專注，行車平安", "眨眨眼，放鬆一下肩膀", "左右滑換配色，上滑開儀表板", "雙擊畫面可快速切換全螢幕"];
+
+  const renderGreet = (swap, cycle) => {
+    const c = lastWx.code;
+    $("pig").textContent = (c != null && ((c >= 51 && c <= 67) || c >= 80)) ? "🐷☂️" : (lastWx.temp <= 15 ? "🐷🧣" : (lastWx.temp >= 32 && lastWx.isDay ? "🐷😎" : (curHour >= 23 || curHour < 5 ? "🐷💤" : "🐷")));
+    const base = curHour < 11 && curHour >= 5 ? "早安，今天也順順的" : curHour < 14 ? "午安，記得吃飯" : curHour < 18 ? "午後好，喝口水歇一下" : curHour < 22 ? "晚安好，辛苦了" : "夜深了，早點休息";
+    const extra = lastWx.rain >= 50 ? " ☂ 記得帶傘" : lastWx.nextRain >= 50 ? " 稍後可能下雨 ☂" : lastWx.temp >= 33 ? " 天熱多喝水" : lastWx.temp <= 16 ? " 天冷加件衣" : lastWx.wind >= 28 ? " 風有點大" : "";
+    const txt = cycle ? [base + extra, ...PIG_CHATS][pigTipIdx % (PIG_CHATS.length + 1)] : base + extra;
+    const hit = $("hit");
+    if (!swap) return hit.textContent = txt;
+    hit.classList.add("swap");
+    setTimeout(() => { hit.textContent = txt; hit.classList.remove("swap"); }, 140);
+  };
+  $("hi").onclick = e => {
+    e.stopPropagation(); haptic(14); pigTipIdx++;
+    $("pig").classList.remove("pop"); void $("pig").offsetWidth; $("pig").classList.add("pop");
+    setTimeout(() => $("pig").classList.remove("pop"), 500);
+    renderGreet(true, true);
+  };
+
+  function tick(skip) {
+    const now = new Date(), p = Object.fromEntries(fmt.formatToParts(now).map(x => [x.type, x.value]));
+    const hm = `${p.hour}:${p.minute}`;
+    if (hm !== lastHm) {
+      $("hh").textContent = p.hour; $("mm").textContent = p.minute;
+      if (lastHm) {
+        $("mm").classList.remove("tick"); void $("mm").offsetWidth; $("mm").classList.add("tick");
+        minShift = (minShift + 1) % 4;
+        root.style.setProperty("--ox", `${[0, 2, 0, -2][minShift]}px`);
+        root.style.setProperty("--oy", `${[-2, 0, 2, 0][minShift]}px`);
+      }
+      lastHm = hm; curHour = +p.hour; renderGreet(false, false);
+    }
+    const sec = +p.second;
+    $("sec").textContent = p.second;
+    $("colon").classList.toggle("dim", sec % 2 === 1);
+    if (lastSec > sec) { $("secFill").classList.add("reset"); root.style.setProperty("--sec-p", (sec + 1) / 60); void $("secFill").offsetWidth; $("secFill").classList.remove("reset"); }
+    else root.style.setProperty("--sec-p", (sec + 1) / 60);
+    lastSec = sec;
+
+    const yr = +p.year;
+    const ds = (curTz === "Asia/Taipei" && yr > 1911) ? `民國${yr - 1911}年${p.month}月${p.day}日 ${p.weekday}` : `${yr}年${p.month}月${p.day}日 ${p.weekday}`;
+    if (ds !== lastDate) { $("date").textContent = ds; lastDate = ds; }
+    if (!skip) setTimeout(tick, 1000 - now.getMilliseconds() + 5);
+  }
+
+  // SVG 氣象圖示
+  const makeWxSvg = (code, isDay) => {
+    const sun = `<g class="wx-sun-rays" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="4.5"/><line x1="12" y1="19.5" x2="12" y2="22"/><line x1="2" y1="12" x2="4.5" y2="12"/><line x1="19.5" y1="12" x2="22" y2="12"/><line x1="4.9" y1="4.9" x2="6.7" y2="6.7"/><line x1="17.3" y1="17.3" x2="19.1" y2="19.1"/><line x1="19.1" y1="4.9" x2="17.3" y2="6.7"/><line x1="6.7" y1="17.3" x2="4.9" y2="19.1"/></g><circle cx="12" cy="12" r="4.5" fill="currentColor"/>`;
+    const moon = `<path d="M14.5 4.2a7 7 0 1 0 5.3 11.4A6.2 6.2 0 0 1 14.5 4.2Z" fill="currentColor"/><circle class="wx-star" cx="18.5" cy="5.5" r="1.1" fill="currentColor"/>`;
+    const cloud = `<path class="wx-cloud" d="M7.5 17.5h9.2a3.3 3.3 0 0 0 .4-6.6 4.7 4.7 0 0 0-9-1.1A3.6 3.6 0 0 0 7.5 17.5Z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>`;
+    if (code <= 1) return `<svg class="wx-svg" viewBox="0 0 24 24">${isDay ? sun : moon}</svg>`;
+    if (code === 2) return `<svg class="wx-svg" viewBox="0 0 24 24">${isDay ? '<circle cx="8" cy="8.5" r="3.2" fill="currentColor"/>' : '<path d="M9.5 4.5a4 4 0 1 0 3.3 6.2A3.6 3.6 0 0 1 9.5 4.5Z" fill="currentColor"/>'}${cloud}</svg>`;
+    if (code === 3) return `<svg class="wx-svg" viewBox="0 0 24 24">${cloud}</svg>`;
+    if (code === 45 || code === 48) return `<svg class="wx-svg" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line class="wx-fog" x1="4" y1="8" x2="18" y2="8"/><line class="wx-fog" x1="6" y1="12.5" x2="20" y2="12.5"/><line class="wx-fog" x1="4" y1="17" x2="17" y2="17"/></svg>`;
+    if (code >= 95) return `<svg class="wx-svg" viewBox="0 0 24 24"><path class="wx-cloud" d="M7.5 15h9.2a3.1 3.1 0 0 0 .4-6.2 4.4 4.4 0 0 0-8.6-1A3.3 3.3 0 0 0 7.5 15Z" fill="none" stroke="currentColor" stroke-width="1.8"/><polygon class="wx-bolt" points="12.6,14.5 9.8,19 12.2,19 11.2,22.5 14.8,17.5 12.2,17.5" fill="currentColor"/></svg>`;
+    return `<svg class="wx-svg" viewBox="0 0 24 24"><path class="wx-cloud" d="M7.5 15h9.2a3.1 3.1 0 0 0 .4-6.2 4.4 4.4 0 0 0-8.6-1A3.3 3.3 0 0 0 7.5 15Z" fill="none" stroke="currentColor" stroke-width="1.8"/><line class="wx-drop" x1="9" y1="16.5" x2="8" y2="20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><line class="wx-drop wx-drop-2" x1="12.5" y1="16.5" x2="11.5" y2="20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><line class="wx-drop wx-drop-3" x1="16" y1="16.5" x2="15" y2="20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+  };
+
+  // API 與資料處理
+  const fetchJson = async (url, ms = 9000) => {
+    const ctl = new AbortController();
+    const id = setTimeout(() => ctl.abort(), ms);
+    try {
+      const res = await fetch(url, { signal: ctl.signal });
+      if (!res.ok) throw new Error(res.status);
+      return await res.json();
+    } finally { clearTimeout(id); }
+  };
+
+  const reverseGeo = async (lat, lon) => {
+    try {
+      const d = await fetchJson(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&localityLanguage=zh-Hant`, 6000);
+      return (d.city && d.locality && d.city !== d.locality) ? `${d.city}${d.locality}` : (d.locality || d.city || d.principalSubdivision || `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`);
+    } catch { return `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`; }
+  };
+
+  const updateLocUI = () => {
+    const label = activeLoc.name || `${activeLoc.lat.toFixed(2)}°, ${activeLoc.lon.toFixed(2)}°`;
+    $("locName").textContent = $("locDlgName").textContent = $("dashPlace").textContent = label;
+    const mode = activeLoc.mode === "manual" ? "手動指定" : activeLoc.mode === "gps" ? "GPS 自動定位" : "預設位置";
+    $("locDlgMeta").textContent = `${mode}・${activeLoc.lat.toFixed(4)}, ${activeLoc.lon.toFixed(4)}`;
+  };
+  const savePos = loc => { activeLoc = loc; store.set("hud-pos-v4", loc); updateLocUI(); };
+
+  const getPos = forceGps => new Promise(resolve => {
+    if (!forceGps) {
+      const c = store.get("hud-pos-v4", null);
+      if (c?.lat && (c.mode === "manual" || (c.mode === "gps" && Date.now() - (c.t || 0) < 6 * 3600000))) {
+        activeLoc = c; updateLocUI(); return resolve(c);
+      }
+    }
+    if (!navigator.geolocation) { savePos({ ...DEFAULT_LOC, t: Date.now() }); return resolve(activeLoc); }
+    navigator.geolocation.getCurrentPosition(
+      async g => {
+        const { latitude: lat, longitude: lon } = g.coords;
+        const name = await reverseGeo(lat, lon);
+        savePos({ lat, lon, name, mode: "gps", t: Date.now() }); resolve(activeLoc);
+      },
+      () => {
+        if (forceGps && activeLoc.mode === "manual") return resolve(activeLoc);
+        savePos({ ...DEFAULT_LOC, t: Date.now() }); resolve(activeLoc);
+      },
+      { timeout: 8000, maximumAge: forceGps ? 0 : 600000 }
+    );
+  });
+
+  // 渲染氣象與環境儀表板
+  const renderWxDetail = () => {
+    if (!wxData?.current) return;
+    const c = wxData.current, h = wxData.hourly, d = wxData.daily;
+    const i = h?.time?.indexOf(c.time.slice(0, 13) + ":00") ?? -1;
+    let line = "";
+    if (wxDetailMode === 1 && i >= 0) {
+      const slots = [2, 4, 6].map(o => i + o < h.time.length ? `${h.time[i + o].slice(11, 13)}時 ${r(h.temperature_2m[i + o])}° ${h.precipitation_probability?.[i + o] ?? "—"}%` : "").filter(Boolean);
+      const sun = d?.sunrise ? ` · 日出 ${d.sunrise[0].slice(11, 16)} / 日落 ${d.sunset[0].slice(11, 16)}` : "";
+      line = `${slots.join(" · ")}${sun}`;
+    } else {
+      const rain = i >= 0 ? h.precipitation_probability[i] : null;
+      const range = d?.temperature_2m_min ? ` · 今日 ${r(d.temperature_2m_min[0])}～${r(d.temperature_2m_max[0])}°` : "";
+      line = `濕度 ${r(c.relative_humidity_2m)}% · 降雨 ${rain ?? "—"}% · 風速 ${r(c.wind_speed_10m)} km/h${range}`;
+    }
+    if (wxStale) {
+      const t = new Date(wxStale);
+      line += `（快取 ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}）`;
+    }
+    $("wx2Btn").textContent = line;
+  };
+
+  $("wx2Btn").onclick = e => {
+    e.stopPropagation(); if (!wxData) return; haptic();
+    wxDetailMode = 1 - wxDetailMode;
+    $("wx2Btn").classList.add("swap");
+    setTimeout(() => { renderWxDetail(); $("wx2Btn").classList.remove("swap"); }, 140);
+  };
+
+  let lastAtmoKey = "";
+  const renderAtmo = (code, isDay) => {
+    const isRain = (code >= 51 && code <= 67) || code >= 80;
+    const key = isRain ? "rain" : (!isDay && code <= 2 ? "stars" : "clear");
+    if (key === lastAtmoKey) return;
+    lastAtmoKey = key;
+    $("atmo").innerHTML = key === "stars"
+      ? [[10,14,0],[86,18,1.4],[22,26,2.3],[74,11,0.7],[92,34,1.9]].map(([x,y,d]) => `<span class="atmo-star" style="left:${x}%;top:${y}%;animation-delay:${d}s"></span>`).join("")
+      : key === "rain"
+      ? [[12,0],[28,0.7],[46,0.3],[67,1.1],[83,0.5]].map(([x,d]) => `<span class="atmo-drop" style="left:${x}%;animation-delay:${d}s"></span>`).join("")
+      : "";
+  };
+
+  const renderAllData = (w, a, staleAt = 0) => {
+    if (w.timezone) setClockTz(w.timezone);
+    wxData = w; airData = a; wxStale = staleAt;
+    const c = w.current, h = w.hourly, d = w.daily;
+    const i = h?.time?.indexOf(c.time.slice(0, 13) + ":00") ?? -1;
+    const rain = i >= 0 ? h.precipitation_probability[i] : null;
+    const nextRain = i >= 0 ? Math.max(...[1,2,3].map(k => h.precipitation_probability[i + k] ?? -1)) : -1;
+    const isDay = c.is_day ?? 1;
+
+    $("wxIcon").innerHTML = makeWxSvg(c.weather_code, isDay);
+    $("wx").textContent = `${WMO[c.weather_code] || "—"} ${r(c.temperature_2m)}°C 體感 ${r(c.apparent_temperature)}°`;
+    renderAtmo(c.weather_code, isDay);
+    renderWxDetail();
+
+    lastWx = { rain, nextRain: nextRain >= 0 ? nextRain : null, temp: c.temperature_2m, wind: c.wind_speed_10m, code: c.weather_code, isDay };
+    renderGreet(false, false);
+    updateDashboard();
+  };
+
+  let batInfo = { level: null, charging: false };
+  const updateDashboard = () => {
+    const c = wxData?.current, d = wxData?.daily, h = wxData?.hourly;
+    if (c) {
+      const score = Math.max(0, Math.min(100, r(100 - Math.min(45, Math.abs(c.apparent_temperature - 22) * 3.2) - Math.min(25, Math.abs(c.relative_humidity_2m - 55) * 0.45))));
+      $("dFeel").textContent = `${r(c.apparent_temperature)}°C`;
+      $("dTemp").textContent = `實際 ${r(c.temperature_2m)}°C · 舒適 ${score}/100`;
+      $("dHum").textContent = `${r(c.relative_humidity_2m)}%`;
+      $("dWind").textContent = `${r(c.wind_speed_10m)} km/h`;
+      $("dRain").textContent = lastWx.rain == null ? "—" : `${lastWx.rain}%`;
+      $("dNextRain").textContent = `未來 3 小時最高 ${lastWx.nextRain == null ? "—" : lastWx.nextRain + "%"}`;
+      $("dSunrise").textContent = d?.sunrise?.[0]?.slice(11, 16) || "—";
+      $("dSunset").textContent = d?.sunset?.[0]?.slice(11, 16) || "—";
+      $("dDay").textContent = c.is_day ? "白天" : "夜間";
+      $("dDayNote").textContent = c.is_day ? "日間模式" : "夜間模式";
+
+      // 智慧評估
+      const reasons = []; let level = "ok";
+      if (c.apparent_temperature >= 33) { level = "warn"; reasons.push("體感偏熱"); }
+      if (c.apparent_temperature <= 12) { level = "warn"; reasons.push("體感偏冷"); }
+      if (lastWx.rain >= 70 || lastWx.nextRain >= 70) { level = "warn"; reasons.push("降雨機率偏高"); }
+      if (c.wind_speed_10m >= 45) { level = "alert"; reasons.push("風速偏強"); }
+      if (airData?.aqi > 150) { level = "alert"; reasons.push("空氣品質偏差"); }
+      if (batInfo.level !== null && batInfo.level <= 0.2 && !batInfo.charging) { if (level === "ok") level = "warn"; reasons.push("電量低於 20%"); }
+      $("dashStatus").dataset.level = level;
+      $("dashStatusText").textContent = `${level === "alert" ? "⚠️ 值得注意" : level === "warn" ? "🟡 環境有提醒" : "🟢 今日環境舒適"} · 舒適度 ${score}/100`;
+      $("dashReason").textContent = reasons.length ? reasons.join(" · ") : "目前沒有明顯異常，維持平常節奏即可。";
+      $("dashAdvice").textContent = level === "alert" ? "🐷 大俠，這項環境狀況值得留意。" : level === "warn" ? "🐷 稍微注意一下，就很穩。" : "🐷 環境穩穩的，安心做自己的事。";
+
+      // 未來三小時預報條
+      const idx = Math.max(0, h?.time?.indexOf(c.time.slice(0, 13) + ":00") ?? 0);
+      $("rainStrip").innerHTML = [0, 1, 2].map(j => {
+        const x = idx + j;
+        return x < (h?.time?.length || 0) ? `<div class="rain-slot"><b>${h.time[x].slice(11, 16)}</b><span>${r(h.temperature_2m[x])}° · ${h.precipitation_probability[x]}%</span></div>` : "";
+      }).join("");
+    }
+    if (airData) {
+      const aqi = airData.aqi;
+      $("dAqi").textContent = aqi ?? "—";
+      $("dPm25").textContent = `PM2.5 ${airData.pm25 ?? "—"} · ${aqi <= 50 ? "良好" : aqi <= 100 ? "普通" : aqi <= 150 ? "敏感注意" : "不健康"}`;
+      $("dUv").textContent = airData.uv != null ? airData.uv.toFixed(1) : "—";
+      $("dUvNote").textContent = airData.uv >= 8 ? "偏高注意防曬" : airData.uv >= 3 ? "中等" : "偏低";
+    }
+    const conn = navigator.connection || {};
+    $("dNet").textContent = navigator.onLine === false ? "🔴 離線" : (conn.type === "wifi" ? "🛜 Wi-Fi" : conn.effectiveType ? `📶 ${conn.effectiveType.toUpperCase()}` : "🟢 在線");
+    $("dNetNote").textContent = navigator.onLine === false ? "使用快取資料" : (conn.downlink ? `${conn.downlink} Mbps` : "連線正常");
+    $("dFreshNote").textContent = wxStale ? "離線快取" : (wxData ? "即時資料" : "等待資料");
+    $("dashUpdated").textContent = lastOk ? `${Math.max(0, Math.floor((Date.now() - lastOk) / 60000))} 分鐘前更新` : "—";
+    updateWakeUI();
+  };
+
+  // 並行載入氣象與空氣品質
+  let wxBusy = false, retryTimer;
+  const loadWeather = async (forceGps = false) => {
+    if (wxBusy) return;
+    wxBusy = true; clearTimeout(retryTimer);
+    try {
+      const pos = await getPos(forceGps);
+      const q = `latitude=${pos.lat.toFixed(4)}&longitude=${pos.lon.toFixed(4)}&timezone=auto&forecast_days=2`;
+      const [wRes, aRes] = await Promise.allSettled([
+        fetchJson(`https://api.open-meteo.com/v1/forecast?${q}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m&hourly=temperature_2m,precipitation_probability&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset`),
+        fetchJson(`https://air-quality-api.open-meteo.com/v1/air-quality?${q}&hourly=pm2_5,us_aqi,uv_index`)
+      ]);
+      if (wRes.status !== "fulfilled") throw new Error("Weather failed");
+      const w = wRes.value;
+      if (w.timezone && pos.tz !== w.timezone) savePos({ ...pos, tz: w.timezone });
+
+      let a = null;
+      if (aRes.status === "fulfilled" && aRes.value?.hourly) {
+        const ah = aRes.value.hourly;
+        const ai = Math.max(0, ah.time?.indexOf(w.current.time.slice(0, 13) + ":00") ?? 0);
+        a = { aqi: ah.us_aqi?.[ai] != null ? r(ah.us_aqi[ai]) : null, pm25: ah.pm2_5?.[ai] != null ? r(ah.pm2_5[ai]) : null, uv: ah.uv_index?.[ai] ?? null };
+      }
+      lastOk = Date.now();
+      renderAllData(w, a, 0);
+      store.set("hud-cache-v4", { t: lastOk, k: `${pos.lat.toFixed(2)},${pos.lon.toFixed(2)}`, w, a });
+    } catch {
+      const c = store.get("hud-cache-v4", null);
+      const curKey = `${activeLoc.lat.toFixed(2)},${activeLoc.lon.toFixed(2)}`;
+      if (c?.w && c.k === curKey && Date.now() - c.t <= 6 * 3600000) renderAllData(c.w, c.a, c.t);
+      else { $("wxIcon").innerHTML = ""; $("wx").textContent = "氣象暫時無法取得"; $("wx2Btn").textContent = ""; }
+      retryTimer = setTimeout(() => loadWeather(false), 60000);
+    } finally { wxBusy = false; }
+  };
+
+  // 儀表板與手勢下拉
+  const toggleDashboard = force => {
+    const p = $("smartPanel"), on = force ?? !p.classList.contains("on");
+    p.style.transform = ""; p.classList.toggle("on", on);
+    p.setAttribute("aria-hidden", !on); $("dashBtn").setAttribute("aria-expanded", on);
+    if (on) { updateDashboard(); updateBattery(); }
+  };
+  let pStartY = 0, pDragY = 0;
+  $("smartPanel").addEventListener("touchstart", e => { pStartY = $("smartPanel").scrollTop <= 2 ? e.touches[0].clientY : 0; pDragY = 0; }, { passive: true });
+  $("smartPanel").addEventListener("touchmove", e => {
+    if (!pStartY) return;
+    const dy = e.touches[0].clientY - pStartY;
+    if (dy > 0) { pDragY = dy; $("smartPanel").classList.add("dragging"); $("smartPanel").style.transform = `translateY(${Math.min(dy * 0.85, 240)}px)`; }
+  }, { passive: true });
+  $("smartPanel").addEventListener("touchend", () => {
+    if (!pStartY) return;
+    $("smartPanel").classList.remove("dragging");
+    if (pDragY > 72) { haptic(); toggleDashboard(false); } else $("smartPanel").style.transform = "";
+    pStartY = 0;
+  }, { passive: true });
+
+  // 語音播報
+  if (!("speechSynthesis" in window)) $("dashSpeak").style.display = "none";
+  else $("dashSpeak").onclick = () => {
+    haptic();
+    if (speechSynthesis.speaking) { speechSynthesis.cancel(); $("dashSpeak").textContent = "🔊 語音播報"; return; }
+    const wxTxt = wxData?.current ? `天氣${WMO[wxData.current.weather_code] || ""}，氣溫 ${r(wxData.current.temperature_2m)} 度，體感 ${r(wxData.current.apparent_temperature)} 度` : "氣象尚未載入";
+    const u = new SpeechSynthesisUtterance(`現在時間${$("hh").textContent}點${$("mm").textContent}分。${activeLoc.name}${wxTxt}。${$("hit").textContent.replace(/ /g, "，")}`);
+    u.lang = "zh-TW";
+    u.onend = u.onerror = () => $("dashSpeak").textContent = "🔊 語音播報";
+    $("dashSpeak").textContent = "⏹ 停止播報";
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  };
+
+  $("dashBtn").onclick = () => { haptic(); toggleDashboard(); };
+  $("dashClose").onclick = () => { haptic(); toggleDashboard(false); };
+  $("dashRefresh").onclick = () => { haptic(); loadWeather(false); showToast("正在更新資料…"); };
+  $("dashToggleAuto").onclick = () => { haptic(); state.auto = !state.auto; saveState(); };
+
+  // 位置設定 Dialog
+  const locDlg = $("locDlg");
+  $("locBtn").onclick = e => { e.stopPropagation(); haptic(); updateLocUI(); $("locStatus").textContent = ""; $("locResults").innerHTML = ""; locDlg.showModal(); };
+  $("locClose").onclick = () => locDlg.close();
+  locDlg.addEventListener("click", e => { if (e.target === locDlg) locDlg.close(); });
+
+  const applyLoc = item => {
+    haptic(12);
+    savePos({ lat: item.lat, lon: item.lon, name: item.name, mode: "manual", tz: item.tz, t: Date.now() });
+    if (item.tz) setClockTz(item.tz);
+    $("wx").textContent = "氣象更新中…"; $("wx2Btn").textContent = "";
+    locDlg.close(); wxBusy = false; loadWeather(false); showToast(`已切換至：${item.name}`);
+  };
+
+  $("presetBox").innerHTML = PRESETS.map((c, idx) => `<button type="button" class="preset-btn" data-idx="${idx}">${c.name}</button>`).join("");
+  $("presetBox").onclick = e => { const btn = e.target.closest(".preset-btn"); if (btn) applyLoc(PRESETS[btn.dataset.idx]); };
+
+  $("gpsBtn").onclick = () => {
+    haptic();
+    if (!navigator.geolocation) return $("locStatus").textContent = "此瀏覽器不支援地理定位。";
+    $("locStatus").textContent = "正在取得 GPS 位置…";
+    navigator.geolocation.getCurrentPosition(
+      async g => {
+        const name = await reverseGeo(g.coords.latitude, g.coords.longitude);
+        savePos({ lat: g.coords.latitude, lon: g.coords.longitude, name, mode: "gps", t: Date.now() });
+        $("locStatus").textContent = `已更新為：${name}`; wxBusy = false; loadWeather(false); showToast(`GPS 定位：${name}`);
+        setTimeout(() => locDlg.close(), 400);
+      },
+      err => $("locStatus").textContent = err?.code === 1 ? "未允許定位權限，請改用搜尋。" : "GPS 定位逾時，請改用搜尋。",
+      { timeout: 9000, maximumAge: 0 }
+    );
+  };
+
+  $("locSearchForm").onsubmit = async e => {
+    e.preventDefault();
+    const q = $("locInput").value.trim();
+    if (!q) return;
+    const m = q.match(/^(-?\d+(?:\.\d+)?)\s*[,，\s]\s*(-?\d+(?:\.\d+)?)$/);
+    if (m && Math.abs(+m[1]) <= 90 && Math.abs(+m[2]) <= 180) {
+      $("locStatus").textContent = "解析座標中…";
+      return applyLoc({ name: await reverseGeo(+m[1], +m[2]), lat: +m[1], lon: +m[2] });
+    }
+    $("locStatus").textContent = "搜尋中…"; $("locResults").innerHTML = "";
+    try {
+      const d = await fetchJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=zh&format=json`, 7000);
+      const list = d?.results || [];
+      if (!list.length) return $("locStatus").textContent = "找不到符合的地點，請嘗試輸入較大城市。";
+      $("locStatus").textContent = `找到 ${list.length} 個地點：`;
+      $("locResults").innerHTML = list.map((x, idx) => `<li><button type="button" class="loc-item-btn" data-i="${idx}"><span>${x.name}${x.admin1 ? `（${x.admin1}）` : ""}</span><span class="loc-meta">${x.latitude.toFixed(2)}°, ${x.longitude.toFixed(2)}°</span></button></li>`).join("");
+      $("locResults").onclick = ev => {
+        const b = ev.target.closest(".loc-item-btn");
+        if (b) { const it = list[b.dataset.i]; applyLoc({ name: it.name, lat: it.latitude, lon: it.longitude, tz: it.timezone }); }
+      };
+    } catch { $("locStatus").textContent = "搜尋連線失敗，請稍後再試。"; }
+  };
+
+  // 電量與螢幕常亮
+  const updateBattery = () => {
+    if (!navigator.getBattery) return ($("dBat").textContent = "—", $("dBatNote").textContent = "不支援");
+    navigator.getBattery().then(b => {
+      batInfo = { level: b.level, charging: b.charging };
+      $("dBat").textContent = `${r(b.level * 100)}%${b.charging ? " ⚡" : ""}`;
+      $("dBatNote").textContent = b.charging ? "充電中" : b.level <= 0.2 ? "電量偏低" : "使用電池";
+    }).catch(() => {});
+  };
+
+  let lock = null, wakePref = true;
+  const updateWakeUI = () => {
+    if (!("wakeLock" in navigator)) return ($("dWake").textContent = "不支援", $("dashWake").style.display = "none");
+    $("dWake").textContent = lock ? "保護中" : (wakePref ? "待機中" : "已關閉");
+    $("dashWake").textContent = lock ? "🔆 常亮：開" : (wakePref ? "🔆 啟用常亮" : "🔅 常亮：關");
+  };
+  const keepAwake = async (manual = false) => {
+    if (!("wakeLock" in navigator) || !wakePref || lock) return updateWakeUI();
+    try {
+      lock = await navigator.wakeLock.request("screen");
+      updateWakeUI(); if (manual) showToast("螢幕常亮已開啟");
+      lock.addEventListener("release", () => { lock = null; updateWakeUI(); });
+    } catch { updateWakeUI(); if (manual) showToast("瀏覽器限制常亮權限"); }
+  };
+  $("dashWake").onclick = () => {
+    haptic();
+    if (lock) { wakePref = false; lock.release().catch(() => {}); lock = null; updateWakeUI(); showToast("已關閉螢幕常亮"); }
+    else { wakePref = true; keepAwake(true); }
+  };
+
+  // 快捷鍵與生命週期
+  document.addEventListener("keydown", e => {
+    if (/input|textarea/i.test(e.target?.tagName)) return;
+    const k = e.key?.toLowerCase();
+    if (k === "d") toggleDashboard();
+    else if (k === "r") loadWeather(false);
+    else if (e.key === "Escape") toggleDashboard(false);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      tick(); keepAwake(); updateBattery();
+      if (state.auto && Date.now() - lastOk > WX_REFRESH_MS) loadWeather(false);
+    }
+  });
+  document.addEventListener("pointerdown", () => keepAwake(), { once: true });
+  ["online", "offline"].forEach(ev => window.addEventListener(ev, updateDashboard));
+
+  // 初始化啟動
+  state = { ...state, ...store.get("hud-state-v4", {}) };
+  applyState();
+  const savedPos = store.get("hud-pos-v4", null);
+  if (savedPos?.lat) { activeLoc = savedPos; if (savedPos.tz) setClockTz(savedPos.tz); }
+  updateLocUI(); tick(); keepAwake(); showBar(); updateBattery();
+
+  const cached = store.get("hud-cache-v4", null);
+  if (cached?.w && cached.k === `${activeLoc.lat.toFixed(2)},${activeLoc.lon.toFixed(2)}` && Date.now() - cached.t < WX_REFRESH_MS) {
+    renderAllData(cached.w, cached.a, 0); lastOk = cached.t;
+  }
+  loadWeather(false);
+  setInterval(() => {
+    if (document.visibilityState === "visible" && state.auto && Date.now() - lastOk > WX_REFRESH_MS) loadWeather(false);
+    updateDashboard(); updateBattery();
+  }, 60000);
+})();
+</script>
+</body>
+</html>
